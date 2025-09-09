@@ -1,5 +1,18 @@
 // api/credit-check.js
 export default async function handler(req, res) {
+  // --- CORS: allow from env ALLOWED_ORIGIN or allow all for testing
+  const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "*"; // set to 'https://thetimeloop.com' in prod
+  res.setHeader("Access-Control-Allow-Origin", ALLOWED_ORIGIN);
+  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  res.setHeader("Access-Control-Max-Age", "600");
+
+  // Preflight
+  if (req.method === "OPTIONS") {
+    res.status(204).end();
+    return;
+  }
+
   if (req.method !== "POST") {
     res.status(405).json({ success: false, message: "Method not allowed" });
     return;
@@ -7,8 +20,6 @@ export default async function handler(req, res) {
 
   try {
     const { name, mobile, pan, consent } = req.body || {};
-
-    // Validate input
     const errors = {};
     if (!name || name.trim().length < 2) errors.name = "Name required";
     if (!/^[6-9]\d{9}$/.test(mobile)) errors.mobile = "Invalid Indian mobile";
@@ -19,9 +30,8 @@ export default async function handler(req, res) {
       return;
     }
 
-    // Support mock response (for UI testing)
     if (req.query.mock === "1") {
-      return res.status(200).json({
+      res.status(200).json({
         success: true,
         credit_data: {
           credit_score: "792",
@@ -31,40 +41,47 @@ export default async function handler(req, res) {
         },
         message: "Mock response",
       });
+      return;
     }
 
-    // Call Surepass API
-    const resp = await fetch(
-      "https://kyc-api.surepass.app/api/v1/credit-report-experian/fetch-report",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${process.env.SUREPASS_BEARER_TOKEN}`,
-        },
-        body: JSON.stringify({ name, mobile, pan, consent }),
-      }
-    );
-
-    const data = await resp.json();
-
-    if (!resp.ok) {
+    const SUREPASS_URL =
+      "https://kyc-api.surepass.app/api/v1/credit-report-experian/fetch-report";
+    const BEARER = process.env.SUREPASS_BEARER_TOKEN;
+    if (!BEARER) {
+      console.error("Missing SUREPASS_BEARER_TOKEN env var");
       return res
-        .status(resp.status)
-        .json({
-          success: false,
-          message: data.message || "Provider error",
-          data,
-        });
+        .status(500)
+        .json({ success: false, message: "Server misconfigured" });
     }
 
-    res.status(200).json({
+    const providerResp = await fetch(SUREPASS_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${BEARER}`,
+      },
+      body: JSON.stringify({ name, mobile, pan, consent }),
+    });
+
+    const data = await providerResp.json().catch(() => null);
+
+    if (!providerResp.ok) {
+      // surface provider messages back to client
+      const msg = data?.message || "Provider error";
+      return res
+        .status(providerResp.status)
+        .json({ success: false, message: msg, provider_data: data });
+    }
+
+    return res.status(200).json({
       success: true,
       credit_data: data.data || data,
       message: data.message || "Credit assessment completed",
     });
   } catch (err) {
     console.error("Server error", err);
-    res.status(500).json({ success: false, message: "Internal server error" });
+    return res
+      .status(500)
+      .json({ success: false, message: "Internal server error" });
   }
 }
