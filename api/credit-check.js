@@ -45,7 +45,7 @@ export default async function handler(req, res) {
     }
 
     const SUREPASS_URL =
-      "https://sandbox.surepass.app/api/v1/credit-report-experian/fetch-report";
+      "https://kyc-api.surepass.io/api/v1/credit-report-v2/fetch-report";
     const BEARER = process.env.SUREPASS_BEARER_TOKEN;
     if (!BEARER) {
       console.error("Missing SUREPASS_BEARER_TOKEN env var");
